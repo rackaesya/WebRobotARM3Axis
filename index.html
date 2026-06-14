@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Robot Arm 3D Control Center</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <style>
+        :root {
+            --bg-color: #0b0f19; --panel-bg: #1a2235; --text-main: #e2e8f0;
+            --text-muted: #94a3b8; --accent-blue: #3b82f6; --accent-blue-hover: #2563eb;
+            --accent-green: #10b981; --accent-green-hover: #059669; --accent-red: #ef4444;
+            --accent-red-hover: #dc2626; --accent-orange: #f59e0b; --accent-orange-hover: #d97706;
+            --border-color: #2e3c54;
+        }
+        body { font-family: 'Inter', sans-serif; background-color: var(--bg-color); color: var(--text-main); margin: 0; padding: 20px; display: flex; justify-content: center; }
+        .dashboard { width: 100%; max-width: 1200px; display: grid; grid-template-columns: 1fr; gap: 20px; }
+        header { display: flex; justify-content: space-between; align-items: center; background: var(--panel-bg); padding: 15px 25px; border-radius: 12px; border: 1px solid var(--border-color); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5); }
+        header h1 { margin: 0; font-size: 1.5rem; letter-spacing: 1px; display: flex; align-items: center; gap: 10px; }
+        .status-badge { padding: 8px 16px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; text-transform: uppercase; transition: 0.3s ease; }
+        .status-disconnected { background-color: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
+        .status-connected { background-color: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid #10b981; }
+        
+        .content-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+        @media (max-width: 900px) { .content-grid { grid-template-columns: 1fr; } }
+        
+        .card { background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5); }
+        .card h2 { margin-top: 0; font-size: 1.1rem; color: var(--text-muted); border-bottom: 1px solid var(--border-color); padding-bottom: 10px; margin-bottom: 15px; }
+        
+        /* 3D Canvas Styles */
+        .canvas-container { grid-column: 1 / -1; padding: 0; overflow: hidden; position: relative; height: 500px; }
+        .canvas-overlay-text { position: absolute; top: 15px; left: 20px; z-index: 10; pointer-events: none; }
+        .canvas-overlay-text h2 { border: none; padding: 0; margin: 0; text-shadow: 2px 2px 4px rgba(0,0,0,0.8); }
+        .canvas-hint { position: absolute; bottom: 15px; right: 20px; z-index: 10; color: rgba(255,255,255,0.5); font-size: 0.8rem; pointer-events: none; }
+        #canvas3d { width: 100%; height: 100%; display: block; }
+
+        .axis-row { display: flex; align-items: center; justify-content: space-between; background: rgba(0, 0, 0, 0.2); padding: 15px; border-radius: 8px; margin-bottom: 15px; border: 1px solid rgba(255, 255, 255, 0.05); }
+        .axis-info { display: flex; flex-direction: column; width: 35%; }
+        .axis-name { font-weight: 600; font-size: 1.1rem; margin-bottom: 5px; }
+        .axis-desc { font-size: 0.8rem; color: var(--text-muted); }
+        .axis-data { text-align: center; width: 30%; }
+        .data-value { font-family: 'Share Tech Mono', monospace; font-size: 1.8rem; color: var(--accent-blue); text-shadow: 0 0 10px rgba(59, 130, 246, 0.3); }
+        .data-target { font-family: 'Share Tech Mono', monospace; font-size: 0.9rem; color: var(--text-muted); margin-top: 5px; }
+        .axis-controls { display: flex; gap: 8px; }
+        button { border: none; border-radius: 6px; padding: 10px 15px; font-weight: 600; cursor: pointer; transition: all 0.2s ease; font-family: 'Inter', sans-serif; color: white; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        button:active { transform: scale(0.95); }
+        .btn-ctrl { background-color: var(--border-color); font-size: 1.1rem; width: 50px; height: 50px; font-weight: bold; }
+        .btn-ctrl:hover { background-color: var(--accent-blue); }
+        .btn-action { width: 100%; padding: 15px; margin-bottom: 10px; font-size: 1rem; letter-spacing: 0.5px; }
+        .btn-home { background-color: var(--accent-orange); }
+        .btn-home:hover { background-color: var(--accent-orange-hover); }
+        .btn-gripper-open { background-color: var(--accent-green); }
+        .btn-gripper-open:hover { background-color: var(--accent-green-hover); }
+        .btn-gripper-close { background-color: var(--border-color); }
+        .btn-gripper-close:hover { background-color: #475569; }
+        .btn-calibrate { background-color: var(--accent-red); margin-top: 20px; }
+        .btn-calibrate:hover { background-color: var(--accent-red-hover); box-shadow: 0 0 15px rgba(239, 68, 68, 0.4); }
+    </style>
+</head>
+<body>
+
+<div class="dashboard">
+    <header>
+        <h1>⚙️ ARM OS <span style="font-weight: 400; color: #64748b; font-size: 1rem;">| Remote 3D Digital Twin</span></h1>
+        <div id="connection-status" class="status-badge status-disconnected">Menghubungkan...</div>
+    </header>
+
+    <div class="content-grid">
+        
+        <div class="card canvas-container">
+            <div class="canvas-overlay-text">
+                <h2>🌐 LIVE 3D TWIN</h2>
+            </div>
+            <div class="canvas-hint">Klik & Geser untuk memutar kamera. Scroll untuk Zoom.</div>
+            <div id="canvas3d"></div>
+        </div>
+
+        <div class="card">
+            <h2>KONTROL JOINT</h2>
+            <div class="axis-row">
+                <div class="axis-info">
+                    <span class="axis-name">W - Stepper 1</span><span class="axis-desc">Rotasi Base (Yaw)</span>
+                </div>
+                <div class="axis-data">
+                    <div class="data-value" id="act-j1">0.00°</div>
+                </div>
+                <div class="axis-controls">
+                    <button class="btn-ctrl" onclick="sendCmd('J1-')" title="W- (Kiri)">W-</button>
+                    <button class="btn-ctrl" onclick="sendCmd('J1+')" title="W+ (Kanan)">W+</button>
+                </div>
+            </div>
+            <div class="axis-row">
+                <div class="axis-info">
+                    <span class="axis-name">X - Stepper 2</span><span class="axis-desc">Gerakan Shoulder (Pitch)</span>
+                </div>
+                <div class="axis-data">
+                    <div class="data-value" style="color: var(--accent-green)" id="act-j2">0.00°</div>
+                </div>
+                <div class="axis-controls">
+                    <button class="btn-ctrl" onclick="sendCmd('J2-')" title="X- (Turun)">X-</button>
+                    <button class="btn-ctrl" onclick="sendCmd('J2+')" title="X+ (Naik)">X+</button>
+                </div>
+            </div>
+            <div class="axis-row">
+                <div class="axis-info">
+                    <span class="axis-name">Y - Stepper 3</span><span class="axis-desc">Gerakan Elbow (Pitch)</span>
+                </div>
+                <div class="axis-data">
+                    <div class="data-value" style="color: var(--accent-green)" id="act-j3">0.00°</div>
+                </div>
+                <div class="axis-controls">
+                    <button class="btn-ctrl" onclick="sendCmd('J3-')" title="Y- (Turun)">Y-</button>
+                    <button class="btn-ctrl" onclick="sendCmd('J3+')" title="Y+ (Naik)">Y+</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Z - SERVO & SISTEM</h2>
+            <button class="btn-action btn-gripper-open" onclick="sendCmd('OPEN')">🔓 Z - BUKA GRIPPER</button>
+            <button class="btn-action btn-gripper-close" onclick="sendCmd('CLOSE')">🔒 Z - TUTUP GRIPPER</button>
+            <h2 style="margin-top: 30px;">NAVIGASI SISTEM</h2>
+            <button class="btn-action btn-home" onclick="sendCmd('HOME')">🏠 KEMBALI KE HOME</button>
+            <button class="btn-action btn-calibrate" onclick="if(confirm('Peringatan: Posisikan robot di titik 0 secara manual sebelum kalibrasi. Lanjutkan?')) sendCmd('CALIBRATE')">⚠️ SET HOME (KALIBRASI)</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Konfigurasi dasar Three.js
+    const container = document.getElementById('canvas3d');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f19); // Sesuaikan dengan warna background web
+    
+    // Kamera
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+    camera.position.set(10, 10, 15);
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    // Kontrol Mouse (Orbit Controls)
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.target.set(0, 5, 0);
+
+    // Pencahayaan
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(10, 20, 10);
+    scene.add(dirLight);
+
+    // Grid Lantai (Visual aid)
+    const gridHelper = new THREE.GridHelper(20, 20, 0x3b82f6, 0x2e3c54);
+    scene.add(gridHelper);
+
+    // ========== MEMBUAT BAGIAN ROBOT ==========
+    // Material Robot
+    const matBase = new THREE.MeshPhongMaterial({ color: 0x3b82f6 });  // Biru
+    const matJoint = new THREE.MeshPhongMaterial({ color: 0x10b981 }); // Hijau
+    const matArm = new THREE.MeshPhongMaterial({ color: 0x94a3b8 });   // Abu-abu
+    const matEnd = new THREE.MeshPhongMaterial({ color: 0xf59e0b });   // Oranye
+
+    // 1. Statis: Dudukan Bawah
+    const staticBaseGeo = new THREE.CylinderGeometry(2, 2, 1, 32);
+    const staticBase = new THREE.Mesh(staticBaseGeo, matBase);
+    staticBase.position.y = 0.5;
+    scene.add(staticBase);
+
+    // GROUP W (JOINT 1 / BASE) - Rotasi Yaw (Kiri/Kanan)
+    const joint1Group = new THREE.Group();
+    joint1Group.position.y = 1; // Duduk di atas static base
+    scene.add(joint1Group);
+
+    const baseTurret = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 2, 32), matJoint);
+    baseTurret.position.y = 1;
+    joint1Group.add(baseTurret);
+
+    // GROUP X (JOINT 2 / SHOULDER) - Rotasi Pitch (Atas/Bawah)
+    const joint2Group = new THREE.Group();
+    joint2Group.position.y = 2; // Pivot Point J2 berada di atas Turret
+    joint1Group.add(joint2Group); // Joint 2 ikut bergerak bersama Joint 1
+
+    // Lengan Bawah (Bicep) - Dibuat panjang ke atas
+    const lowerArmLength = 5;
+    const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(1, lowerArmLength, 1), matArm);
+    lowerArm.position.y = lowerArmLength / 2; // Geser mesh agar pivot di bawah
+    joint2Group.add(lowerArm);
+
+    // GROUP Y (JOINT 3 / ELBOW) - Rotasi Pitch (Atas/Bawah)
+    const joint3Group = new THREE.Group();
+    joint3Group.position.y = lowerArmLength; // Pivot Point J3 berada di ujung Lengan Bawah
+    joint2Group.add(joint3Group); // Joint 3 ikut bergerak bersama Joint 2
+
+    // Engsel Siku
+    const elbowJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.2, 32), matJoint);
+    elbowJoint.rotation.x = Math.PI / 2;
+    joint3Group.add(elbowJoint);
+
+    // Lengan Atas (Forearm)
+    const upperArmLength = 4;
+    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.8, upperArmLength, 0.8), matArm);
+    upperArm.position.y = upperArmLength / 2;
+    joint3Group.add(upperArm);
+
+    // Ujung Robot (Gripper Mockup)
+    const endEffector = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1, 1), matEnd);
+    endEffector.position.y = upperArmLength + 0.5;
+    joint3Group.add(endEffector);
+
+    // Fungsi Render Loop
+    function animate3D() {
+        requestAnimationFrame(animate3D);
+        controls.update();
+        renderer.render(scene, camera);
+    }
+    animate3D();
+
+    // Penyesuaian saat window di-resize
+    window.addEventListener('resize', () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    // Fungsi untuk memperbarui rotasi 3D berdasarkan nilai dari MQTT
+    // Menggunakan Math.PI / 180 untuk mengubah Derajat ke Radian
+    function updateRobot3D(degJ1, degJ2, degJ3) {
+        // J1 berputar di sumbu Y (Kiri-Kanan)
+        joint1Group.rotation.y = degJ1 * (Math.PI / 180);
+        
+        // J2 berputar di sumbu Z atau X (Maju-Mundur/Pitch)
+        // Arah rotasi (minus/plus) bisa Anda sesuaikan jika di web terbalik dengan realitas
+        joint2Group.rotation.z = degJ2 * (Math.PI / 180);
+        
+        // J3 berputar di sumbu Z atau X
+        joint3Group.rotation.z = degJ3 * (Math.PI / 180);
+    }
+</script>
+
+<script>
+    const broker = 'wss://40e83908e2b94beb801ca797b6f3b790.s1.eu.hivemq.cloud:8884/mqtt';
+    const topic_status = 'sgalomen/robotarm/status/8899';
+    const topic_control = 'sgalomen/robotarm/control/8899';
+    
+    const options = {
+        username: 'robotarmsgalomen',
+        password: 'Robotarmgalomen123',
+        clientId: 'web_dashboard_' + Math.random().toString(16).substr(2, 8)
+    };
+    
+    const client = mqtt.connect(broker, options);
+    const statusBadge = document.getElementById('connection-status');
+
+    function flashValue(elementId) {
+        const el = document.getElementById(elementId);
+        el.style.opacity = '0.5';
+        setTimeout(() => { el.style.opacity = '1'; }, 100);
+    }
+
+    client.on('connect', () => {
+        statusBadge.className = 'status-badge status-connected';
+        statusBadge.innerText = 'ONLINE / TERHUBUNG';
+        client.subscribe(topic_status);
+    });
+
+    client.on('error', (err) => {
+        statusBadge.className = 'status-badge status-disconnected';
+        statusBadge.innerText = 'OFFLINE / ERROR';
+    });
+
+    client.on('offline', () => {
+        statusBadge.className = 'status-badge status-disconnected';
+        statusBadge.innerText = 'OFFLINE / TERPUTUS';
+    });
+
+    client.on('message', (topic, message) => {
+        if (topic === topic_status) {
+            try {
+                const data = JSON.parse(message.toString());
+                
+                // 1. Update Teks di Web
+                document.getElementById('act-j1').innerText = data.j1.toFixed(2) + "°";
+                document.getElementById('act-j2').innerText = data.j2.toFixed(2) + "°";
+                document.getElementById('act-j3').innerText = data.j3.toFixed(2) + "°";
+                flashValue('act-j1'); flashValue('act-j2'); flashValue('act-j3');
+
+                // 2. Update Pergerakan Model 3D!
+                updateRobot3D(data.j1, data.j2, data.j3);
+
+            } catch (e) {
+                console.error("Kesalahan parsing JSON:", e);
+            }
+        }
+    });
+
+    function sendCmd(command) {
+        if (client.connected) {
+            client.publish(topic_control, command);
+        } else {
+            alert("Tidak dapat mengirim perintah. MQTT terputus.");
+        }
+    }
+</script>
+
+</body>
+</html>
